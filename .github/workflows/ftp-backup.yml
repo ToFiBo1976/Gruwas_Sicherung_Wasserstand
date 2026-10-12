@@ -1,0 +1,39 @@
+name: GRUWAS FTP Backup
+
+on:
+  schedule:
+    - cron: "0 4,10,16,22 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Repository laden
+        uses: actions/checkout@v4
+
+      - name: Python einrichten
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Sicherung ausführen
+        env:
+          FTP_HOST: ${{ secrets.FTP_HOST }}
+          FTP_USER: ${{ secrets.FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+          FTP_REMOTE_DIR: ${{ secrets.FTP_REMOTE_DIR }}
+        run: python backup.py
+
+      - name: Neue Sicherung speichern
+        run: |
+          git config user.name "GRUWAS Backup"
+          git config user.email "backup@users.noreply.github.com"
+          git add backups/
+          if ! git diff --cached --quiet; then
+            git commit -m "Messdaten sichern"
+            git push
+          fi
