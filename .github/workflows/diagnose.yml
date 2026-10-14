@@ -1,0 +1,84 @@
+name: FTP-Diagnose
+
+on:
+  workflow_dispatch:        # nur manuell startbar
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Runner-IP ermitteln
+        run: |
+          echo "=== So sieht bplaced unseren Runner ==="
+          curl -s --max-time 10 https://api.ipify.org || echo "nicht ermittelbar"
+          echo ""
+        continue-on-error: true
+
+      - name: DNS-Aufloesung
+        env:
+          FTP_HOST: ${{ secrets.FTP_HOST }}
+        run: |
+          echo "=== DNS ==="
+          getent hosts "$FTP_HOST" || echo "DNS fehlgeschlagen"
+        continue-on-error: true
+
+      - name: Port-Tests
+        env:
+          FTP_HOST: ${{ secrets.FTP_HOST }}
+        run: |
+          test_port () {
+            if timeout 15 bash -c "</dev/tcp/$FTP_HOST/$1" 2>/dev/null; then
+              echo "Port $1 ($2): OFFEN"
+            else
+              echo "Port $1 ($2): BLOCKIERT oder ZU"
+            fi
+          }
+          echo "=== Port-Tests ==="
+          test_port 21  "FTP"
+          test_port 80  "HTTP"
+          test_port 443 "HTTPS"
+          test_port 22  "SSH/SFTP"
+        continue-on-error: true
+
+      - name: Python-FTP-Test
+        env:
+          FTP_HOST: ${{ secrets.FTP_HOST }}
+          FTP_USER: ${{ secrets.FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+        run: |
+          python - <<'EOF'
+          import ftplib, socket, os, time
+
+          host = os.environ["FTP_HOST"]
+          print(f"=== Python-FTP-Test ===")
+          try:
+              ip = socket.gethostbyname(host)
+              print(f"Host loest auf zu: {ip}")
+          except Exception as e:
+              print(f"DNS-Fehler: {e}")
+
+          t0 = time.time()
+          try:
+              ftp = ftplib.FTP(timeout=20)
+              ftp.connect(host, 21)
+              print(f"TCP-Verbindung OK nach {time.time()-t0:.1f}s")
+              print("Banner:", ftp.getwelcome())
+              ftp.login(os.environ["FTP_USER"], os.environ["FTP_PASSWORD"])
+              ftp.set_pasv(True)
+              print("LOGIN ERFOLGREICH")
+              print("Verzeichnis:", ftp.pwd())
+              ftp.quit()
+          except Exception as e:
+              print(f"FEHLGESCHLAGEN nach {time.time()-t0:.1f}s")
+              print(f"Typ:    {type(e).__name__}")
+              print(f"Fehler: {e}")
+          EOF
+        continue-on-error: true
+
+      - name: Auswertung
+        run: |
+          echo "=== Interpretation ==="
+          echo "Port 21 BLOCKIERT + Port 80 OFFEN  -> gezielte FTP-Sperre"
+          echo "Port 21 + 80 BLOCKIERT             -> komplette IP-Sperre"
+          echo "Port 21 OFFEN, Login scheitert     -> Zugangsdaten/Account"
+          echo "Alles OK                           -> sporadisches Problem"
