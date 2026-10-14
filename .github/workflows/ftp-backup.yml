@@ -2,7 +2,7 @@ name: GRUWAS FTP Backup
 
 on:
   schedule:
-    - cron: "0 4,10,16,22 * * *"
+    - cron: "0 4,16 * * *"
   workflow_dispatch:
 
 permissions:
