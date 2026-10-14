@@ -4,6 +4,7 @@ import hashlib
 from pathlib import Path
 from datetime import datetime
 from zoneinfo import ZoneInfo
+import socket
 
 HOST = os.environ["FTP_HOST"]
 USER = os.environ["FTP_USER"]
@@ -23,7 +24,10 @@ stamp = datetime.now(
     ZoneInfo("Europe/Berlin")
 ).strftime("%Y-%m-%d_%H-%M-%S")
 
-with ftplib.FTP(HOST, timeout=60) as ftp:
+ftp_host = socket.gethostbyname(HOST)
+print(f"FTP-Verbindung über IPv4: {ftp_host}")
+
+with ftplib.FTP(ftp_host, timeout=60) as ftp:
     ftp.login(USER, PASSWORD)
     ftp.cwd(REMOTE_DIR)
 
