@@ -45,7 +45,7 @@ jobs:
       - name: Webseite und Daten bündeln
         run: |
           mkdir -p public/data
-          cp website/index.html public/index.html
+          cp webseite/index.html public/index.html
           cp data/*.json public/data/
       - name: Pages-Artefakt erstellen
         uses: actions/upload-pages-artifact@v3
