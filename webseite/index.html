@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="GRUWAS – stündliches Monitoring von Wasserstand und Temperatur an den Standorten Industrie und Wald.">
+  <title>GRUWAS – Wasserstandsmonitoring</title>
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+  <style>
+    :root{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#17212b;background:#f4f7fa;font-synthesis:none}
+    *{box-sizing:border-box}body{margin:0}.wrap{max-width:1180px;margin:0 auto;padding:32px 20px 48px}
+    header{margin-bottom:24px}h1{font-size:clamp(1.7rem,4vw,2.35rem);margin:0 0 6px;font-weight:700;letter-spacing:-.03em}
+    .subtitle{color:#5d6b78;margin:0}.panel,.metric{background:#fff;border:1px solid #e1e7ed;border-radius:14px;box-shadow:0 2px 8px #1c34440a}
+    .controls{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;padding:18px;margin-bottom:16px}
+    label{display:block;font-size:.86rem;font-weight:650;margin-bottom:7px;color:#40505e}select{width:100%;padding:11px 12px;border:1px solid #cbd5df;border-radius:8px;background:#fff;font:inherit;color:#17212b}
+    .metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-bottom:16px}.metric{padding:16px 18px}.metric-label{font-size:.82rem;color:#637281}.metric-value{font-size:1.65rem;font-weight:700;margin-top:5px;font-variant-numeric:tabular-nums}.metric-note{font-size:.78rem;color:#71808d;margin-top:3px}
+    .chart-panel{padding:12px 12px 4px}.chart-head{display:flex;justify-content:space-between;align-items:center;padding:8px 12px 0;gap:12px}.chart-head h2{font-size:1.05rem;margin:0}.status{font-size:.8rem;color:#637281;text-align:right}#chart{height:490px;width:100%}
+    .footer{font-size:.8rem;color:#6b7885;margin-top:14px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}.error{padding:18px;color:#9b2c2c}
+    button{border:1px solid #cbd5df;background:#fff;border-radius:8px;padding:8px 12px;font:inherit;cursor:pointer}button:hover{background:#f2f6f9}
+    @media(max-width:720px){.controls,.metrics{grid-template-columns:1fr}.wrap{padding:22px 12px 36px}#chart{height:390px}.chart-head{align-items:flex-start;flex-direction:column}}
+  </style>
+</head>
+<body>
+<main class="wrap">
+  <header><h1>GRUWAS – Monitoring</h1><p class="subtitle">Stündliche Messwerte der Standorte Industrie und Wald</p></header>
+  <section class="panel controls" aria-label="Diagrammeinstellungen">
+    <div><label for="site">Standort</label><select id="site"><option value="industrie">Industrie</option><option value="wald">Wald</option></select></div>
+    <div><label for="variable">Messgröße</label><select id="variable"><option value="water_level_m">Wasserstand (m)</option><option value="temperature_c">Temperatur (°C)</option></select></div>
+    <div><label for="period">Zeitraum</label><select id="period"><option value="24">Letzte 24 Stunden</option><option value="168">Letzte 7 Tage</option><option value="720">Letzte 30 Tage</option><option value="all" selected>Gesamter Messzeitraum</option></select></div>
+  </section>
+  <section class="metrics" aria-live="polite">
+    <div class="metric"><div class="metric-label">Letzter Messwert</div><div class="metric-value" id="latest">–</div><div class="metric-note" id="variable-label">–</div></div>
+    <div class="metric"><div class="metric-label">Letzte Messung</div><div class="metric-value" id="last-time" style="font-size:1.15rem">–</div><div class="metric-note">Zeitstempel des letzten Datensatzes</div></div>
+    <div class="metric"><div class="metric-label">Messwerte im Diagramm</div><div class="metric-value" id="count">–</div><div class="metric-note">Stündliche Originalmesswerte</div></div>
+  </section>
+  <section class="panel chart-panel"><div class="chart-head"><h2 id="chart-title">Wasserstand – Industrie</h2><button id="csv" type="button">CSV herunterladen</button></div><div id="chart" role="img" aria-label="Zeitreihendiagramm der ausgewählten Messgröße"></div><div id="message" class="error" hidden></div></section>
+  <div class="footer"><span>Quelle: automatisierte FTP-Datensicherung</span><span id="updated">Datenstand: wird geladen …</span></div>
+</main>
+<script>
+const cache = {};
+const siteNames = {industrie:'Industrie', wald:'Wald'};
+const variables = {
+  water_level_m:{label:'Wasserstand',unit:'m',color:'#1677b8'},
+  temperature_c:{label:'Temperatur',unit:'°C',color:'#d97736'}
+};
+let visibleRows = [];
+const $ = id => document.getElementById(id);
+const formatDate = value => new Date(value).toLocaleString('de-DE',{dateStyle:'short',timeStyle:'short'});
+const number = value => Number(value).toLocaleString('de-DE',{minimumFractionDigits:2,maximumFractionDigits:3});
+async function loadSite(site){
+  if(cache[site]) return cache[site];
+  const response = await fetch(`data/${site}.json`,{cache:'no-store'});
+  if(!response.ok) throw new Error(`Messdaten für ${siteNames[site]} konnten nicht geladen werden (HTTP ${response.status}).`);
+  cache[site] = await response.json();
+  return cache[site];
+}
+async function render(){
+  const site=$('site').value, variable=$('variable').value, period=$('period').value, meta=variables[variable];
+  $('message').hidden=true;
+  try{
+    const allRows=await loadSite(site);
+    if(!allRows.length) throw new Error('Für diesen Standort liegen keine Messwerte vor.');
+    const lastDate=new Date(allRows[allRows.length-1].timestamp);
+    const cutoff=period==='all'?null:new Date(lastDate.getTime()-Number(period)*3600000);
+    visibleRows=allRows.filter(row=>!cutoff || new Date(row.timestamp)>=cutoff);
+    const x=visibleRows.map(row=>row.timestamp), y=visibleRows.map(row=>row[variable]);
+    $('latest').textContent=`${number(allRows[allRows.length-1][variable])} ${meta.unit}`;
+    $('variable-label').textContent=meta.label;
+    $('last-time').textContent=formatDate(allRows[allRows.length-1].timestamp);
+    $('count').textContent=visibleRows.length.toLocaleString('de-DE');
+    $('chart-title').textContent=`${meta.label} – ${siteNames[site]}`;
+    $('updated').textContent=`Letzter Datenzeitpunkt: ${formatDate(allRows[allRows.length-1].timestamp)}`;
+    Plotly.react('chart',[{x,y,type:'scatter',mode:'lines',name:meta.label,line:{color:meta.color,width:2},hovertemplate:'%{x|%d.%m.%Y %H:%M}<br>%{y:.3f} '+meta.unit+'<extra></extra>'}],{
+      margin:{l:65,r:24,t:22,b:65},paper_bgcolor:'#fff',plot_bgcolor:'#fff',hovermode:'x unified',
+      xaxis:{title:'Datum und Uhrzeit',gridcolor:'#edf1f4',linecolor:'#dce3e9',tickformat:'%d.%m.<br>%H:%M'},
+      yaxis:{title:meta.label+' ('+meta.unit+')',gridcolor:'#edf1f4',zerolinecolor:'#dce3e9'},
+      font:{family:'system-ui, sans-serif',color:'#344454'},showlegend:false
+    },{responsive:true,displaylogo:false,modeBarButtonsToRemove:['lasso2d','select2d']});
+  }catch(error){$('message').textContent=error.message;$('message').hidden=false;Plotly.purge('chart');}
+}
+$('site').addEventListener('change',render);$('variable').addEventListener('change',render);$('period').addEventListener('change',render);
+$('csv').addEventListener('click',()=>{
+  if(!visibleRows.length)return;
+  const variable=$('variable').value, site=$('site').value;
+  const header='Zeitstempel;Temperatur (°C);Wasserstand (m)';
+  const lines=visibleRows.map(r=>`${r.timestamp.replace('T',' ')};${r.temperature_c};${r.water_level_m}`);
+  const blob=new Blob(['\ufeff'+[header,...lines].join('\r\n')],{type:'text/csv;charset=utf-8'});
+  const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`GRUWAS_${site}_${variable}.csv`;a.click();URL.revokeObjectURL(url);
+});
+render();
+</script>
+</body>
+</html>
