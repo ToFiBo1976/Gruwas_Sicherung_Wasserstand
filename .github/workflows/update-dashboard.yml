@@ -1,0 +1,64 @@
+name: GRUWAS Dashboard aktualisieren
+
+on:
+  workflow_run:
+    workflows: ["GRUWAS FTP Backup"]
+    types: [completed]
+  schedule:
+    - cron: "30 4,22 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # Do not publish after a failed FTP backup; manual and scheduled runs remain available.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Repository laden
+        uses: actions/checkout@v4
+      - name: Python einrichten
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Stündliche Messreihen aufbereiten
+        run: python process_data.py
+      - name: Aufbereitete Daten speichern
+        run: |
+          git config user.name "GRUWAS Dashboard"
+          git config user.email "dashboard@users.noreply.github.com"
+          git add data/
+          if ! git diff --cached --quiet; then
+            git commit -m "Dashboard-Messdaten aktualisieren"
+            git push
+          fi
+      - name: GitHub Pages konfigurieren
+        uses: actions/configure-pages@v5
+      - name: Webseite und Daten bündeln
+        run: |
+          mkdir -p public/data
+          cp website/index.html public/index.html
+          cp data/*.json public/data/
+      - name: Pages-Artefakt erstellen
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+  deploy:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Auf GitHub Pages veröffentlichen
+        id: deployment
+        uses: actions/deploy-pages@v4
